@@ -1,0 +1,9 @@
+# Environment variables
+.env
+.env.local
+# Logs
+npm-debug.log*
+# Dependencies
+node_modules/
+# Git
+.git/
