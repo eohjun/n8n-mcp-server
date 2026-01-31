@@ -1,7 +1,6 @@
 /**
- * n8n MCP Server (Enhanced Error Handling)
- * OpenClaw와 n8n 연동을 위한 Model Context Protocol 서버
- * Enhanced with better error handling and logging
+ * n8n MCP Server (Fixed get_workflow)
+ * get_workflow 툴을 고쳐서 노드의 parameters를 반환하도록 수정
  */
 
 require('dotenv').config();
@@ -24,57 +23,20 @@ const getHeaders = () => ({
 
 // ==================== 미들웨어 설정 ====================
 
-// 1. 로깅 미들웨어
-app.use((req, res, next) => {
-  console.log(`[${new Date().toISOString()}] ${req.method} ${req.url}`);
-  console.log(`Headers: ${JSON.stringify(req.headers)}`);
-  console.log(`Body: ${JSON.stringify(req.body)}`);
-  next();
-});
-
-// 2. 기본 설정
+// 기본 설정
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
-// 3. 추가 body-parser 설정
+// 추가 body-parser 설정
 app.use(bodyParser.json({ limit: '10mb' }));
 app.use(bodyParser.urlencoded({ extended: true, limit: '10mb' }));
 
-// 4. CORS 설정
+// CORS 설정
 app.use((req, res, next) => {
   res.header('Access-Control-Allow-Origin', '*');
   res.header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization');
   next();
-});
-
-// ==================== 에러 핸들러 ====================
-
-// 요청 본문 에러 핸들러
-app.use((err, req, res, next) => {
-  if (err instanceof SyntaxError && err.status === 400 && 'body' in err) {
-    console.error('Body Parse Error:', err);
-    return res.status(400).json({
-      error: 'Invalid JSON',
-      message: err.message,
-      body: req.body
-    });
-  }
-  next();
-});
-
-// 전역 에러 핸들러
-app.use((err, req, res, next) => {
-  console.error('Global Error Handler:', err);
-  console.error('Stack Trace:', err.stack);
-  
-  res.status(err.status || 500).json({
-    error: err.message,
-    stack: err.stack,
-    url: req.url,
-    method: req.method,
-    body: req.body
-  });
 });
 
 // ==================== MCP 툴 정의 ====================
@@ -90,7 +52,7 @@ const TOOLS = [
   },
   {
     name: 'get_workflow',
-    description: '특정 워크플로우의 상세 정보를 조회합니다',
+    description: '특정 워크플로우의 상세 정보를 조회합니다 (노드의 parameters 포함)',
     inputSchema: {
       type: 'object',
       properties: {
@@ -161,11 +123,10 @@ const TOOLS = [
  * 헬스체크
  */
 app.get('/', (req, res) => {
-  console.log('[Health Check] Server is running');
   res.json({
     status: 'ok',
-    name: 'n8n MCP Server',
-    version: '1.0.2',
+    name: 'n8n MCP Server (Fixed)',
+    version: '1.0.3',
     tools_available: TOOLS.map(t => t.name),
     n8n_api_configured: !!N8N_API_KEY,
     n8n_api_base_url: N8N_API_BASE_URL
@@ -177,7 +138,6 @@ app.get('/', (req, res) => {
  * MCP 툴 목록 반환
  */
 app.get('/tools/list', (req, res) => {
-  console.log('[Tools List] Returning tools list');
   res.json({
     tools: TOOLS
   });
@@ -188,34 +148,21 @@ app.get('/tools/list', (req, res) => {
  * MCP 툴 실행
  */
 app.post('/tools/call', async (req, res, next) => {
-  console.log('[Tools Call] Received request');
+  console.log('Request body:', JSON.stringify(req.body, null, 2));
   
-  // 요청 본문 유효성 체크
-  if (!req.body) {
-    console.error('[Tools Call] Request body is empty');
-    return res.status(400).json({
-      error: 'Request body is required',
-      body: null
-    });
-  }
-
   const { name, arguments } = req.body;
-  console.log(`[Tools Call] Tool: ${name}, Arguments: ${JSON.stringify(arguments)}`);
 
-  // 툴 이름 유효성 체크
+  // 요청 본문 유효성 체크
   if (!name) {
-    console.error('[Tools Call] Tool name is missing');
     return res.status(400).json({
       error: 'Tool name is required',
-      available_tools: TOOLS.map(t => t.name)
+      body: req.body
     });
   }
 
   try {
     let result;
 
-    console.log(`[Tools Call] Executing tool: ${name}`);
-    
     switch (name) {
       case 'list_workflows':
         result = await listWorkflows();
@@ -223,51 +170,47 @@ app.post('/tools/call', async (req, res, next) => {
       
       case 'get_workflow':
         if (!arguments || !arguments.workflow_id) {
-          throw new Error('workflow_id is required for get_workflow tool');
+          return res.status(400).json({
+            error: 'workflow_id is required for get_workflow tool'
+          });
         }
         result = await getWorkflow(arguments.workflow_id);
         break;
       
       case 'update_workflow':
         if (!arguments || !arguments.workflow_id || !arguments.modifications) {
-          throw new Error('workflow_id and modifications are required for update_workflow tool');
+          return res.status(400).json({
+            error: 'workflow_id and modifications are required for update_workflow tool'
+          });
         }
         result = await updateWorkflow(arguments.workflow_id, arguments.modifications);
         break;
       
       case 'activate_workflow':
         if (!arguments || !arguments.workflow_id || !arguments.action) {
-          throw new Error('workflow_id and action are required for activate_workflow tool');
+          return res.status(400).json({
+            error: 'workflow_id and action are required for activate_workflow tool'
+          });
         }
         result = await activateWorkflow(arguments.workflow_id, arguments.action);
         break;
       
       default:
-        const availableTools = TOOLS.map(t => t.name);
-        console.error(`[Tools Call] Tool not found: ${name}. Available: ${availableTools.join(', ')}`);
         return res.status(404).json({
           error: `Tool not found: ${name}`,
-          available_tools: availableTools
+          available_tools: TOOLS.map(t => t.name)
         });
     }
 
-    console.log(`[Tools Call] Tool executed successfully: ${name}`);
     res.json({
       result: result
     });
 
   } catch (error) {
-    console.error('[Tools Call] Error executing tool:', error);
-    console.error('[Tools Call] Stack Trace:', error.stack);
-    
-    // 에러 타입에 따른 적절한 상태 코드 반환
-    const statusCode = error.response?.status || error.code || 500;
-    
-    res.status(statusCode).json({
+    console.error('Error executing tool:', error);
+    res.status(500).json({
       error: error.message,
-      stack: error.stack,
-      tool_name: name,
-      tool_arguments: arguments
+      stack: error.stack
     });
   }
 });
@@ -278,40 +221,25 @@ app.post('/tools/call', async (req, res, next) => {
  * 워크플로우 목록 조회
  */
 async function listWorkflows() {
-  console.log('[listWorkflows] Fetching workflows from n8n API');
-  
-  try {
-    const response = await axios.get(`${N8N_API_BASE_URL}/api/v1/workflows`, {
-      headers: getHeaders()
-    });
+  const response = await axios.get(`${N8N_API_BASE_URL}/api/v1/workflows`, {
+    headers: getHeaders()
+  });
 
-    console.log('[listWorkflows] n8n API response status:', response.status);
-    
-    const workflows = response.data?.data || [];
-    console.log('[listWorkflows] Workflows count:', workflows.length);
-    
-    return {
-      count: workflows.length,
-      workflows: workflows.map(wf => ({
-        id: wf.id,
-        name: wf.name,
-        active: wf.active,
-        created_at: wf.createdAt,
-        updated_at: wf.updatedAt
-      }))
-    };
-  } catch (error) {
-    console.error('[listWorkflows] n8n API Error:', error.message);
-    if (error.response) {
-      console.error('[listWorkflows] n8n API Response Status:', error.response.status);
-      console.error('[listWorkflows] n8n API Response Data:', error.response.data);
-    }
-    throw new Error(`Failed to fetch workflows: ${error.message}`);
-  }
+  const workflows = response.data.data || [];  
+  return {
+    count: workflows.length,
+    workflows: workflows.map(wf => ({
+      id: wf.id,
+      name: wf.name,
+      active: wf.active,
+      created_at: wf.createdAt,
+      updated_at: wf.updatedAt
+    }))
+  };
 }
 
 /**
- * 특정 워크플로우 상세 조회
+ * 특정 워크플로우 상세 조회 (노드의 parameters 포함)
  */
 async function getWorkflow(workflowId) {
   console.log(`[getWorkflow] Fetching workflow: ${workflowId}`);
@@ -324,19 +252,34 @@ async function getWorkflow(workflowId) {
     console.log('[getWorkflow] n8n API response status:', response.status);
     
     const workflow = response.data;
+    const nodes = workflow.nodes || [];
+    
+    // SPACE 노드 찾기 및 시스템 프롬프트 확인
+    let spaceNodeSystemMessage = null;
+    for (const node of nodes) {
+      if (node.name === 'SPACE' || node.type.includes('agent')) {
+        if (node.parameters && node.parameters.options && node.parameters.options.systemMessage) {
+          spaceNodeSystemMessage = node.parameters.options.systemMessage;
+          console.log(`[getWorkflow] Found SPACE node with systemMessage (length: ${spaceNodeSystemMessage.length})`);
+        }
+        break;
+      }
+    }
     
     return {
       id: workflow.id,
       name: workflow.name,
       active: workflow.active,
-      nodes_count: workflow.nodes?.length || 0,
+      nodes_count: nodes.length,
       created_at: workflow.createdAt,
       updated_at: workflow.updatedAt,
-      nodes: workflow.nodes?.map(node => ({
+      space_node_system_message: spaceNodeSystemMessage || 'Not found',
+      nodes: nodes.map(node => ({
         id: node.id,
         name: node.name,
         type: node.type,
-        position: node.position
+        position: node.position,
+        parameters: node.parameters || {}  // ⭐ 추가: 파라미터 포함
       })) || []
     };
   } catch (error) {
@@ -463,7 +406,7 @@ async function activateWorkflow(workflowId, action) {
 // 서버 시작
 app.listen(PORT, () => {
   console.log('='.repeat(60));
-  console.log('n8n MCP Server Started');
+  console.log('n8n MCP Server Started (Fixed get_workflow)');
   console.log('='.repeat(60));
   console.log(`Port: ${PORT}`);
   console.log(`Environment: ${process.env.NODE_ENV || 'development'}`);
